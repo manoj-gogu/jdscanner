@@ -1,0 +1,9 @@
+target/
+*.class
+*.jar
+node_modules/
+build/
+*.so
+*.dylib
+.DS_Store
+.env
