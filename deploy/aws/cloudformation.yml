@@ -1,0 +1,126 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: JDScanner on a single EC2 instance running Docker Compose
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: A public subnet in the VPC above
+  AllowedCidr:
+    Type: String
+    Description: Only this address range can reach the API, for example 203.0.113.10/32
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+  InstanceType:
+    Type: String
+    Default: t3.small
+  RepoRef:
+    Type: String
+    Default: main
+    Description: Branch or tag to deploy
+  DbPasswordParameter:
+    Type: String
+    Default: /jdscanner/db-password
+    AllowedPattern: '^/.+'
+    Description: Existing SecureString parameter in Parameter Store
+  LatestAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: JDScanner API access. No SSH, use Session Manager.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: !Ref AllowedCidr
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        # Only what Session Manager needs. The AWS managed SSM policy is avoided
+        # because it also allows reading any parameter.
+        - PolicyName: session-manager
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
+        - PolicyName: read-db-password
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${DbPasswordParameter}
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmi
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      MetadataOptions:
+        HttpTokens: required
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+            Encrypted: true
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref SubnetId
+          AssociatePublicIpAddress: true
+          GroupSet:
+            - !Ref ApiSecurityGroup
+      Tags:
+        - Key: Name
+          Value: jdscanner
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker git
+          systemctl enable --now docker
+          # Extra swap so the Maven and npm builds fit on a small instance
+          dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          plugins=/usr/local/lib/docker/cli-plugins
+          mkdir -p "$plugins"
+          curl -fsSL -o "$plugins/docker-compose" https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64
+          curl -fsSL -o "$plugins/docker-buildx" https://github.com/docker/buildx/releases/download/v0.17.1/buildx-v0.17.1.linux-amd64
+          chmod +x "$plugins"/docker-*
+          git clone --depth 1 --branch '${RepoRef}' https://github.com/manoj-gogu/jdscanner.git /opt/jdscanner
+          AWS_REGION='${AWS::Region}' DB_PASSWORD_PARAMETER='${DbPasswordParameter}' bash /opt/jdscanner/deploy/aws/deploy.sh
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  ApiHealthUrl:
+    Value: !Sub http://${Instance.PublicIp}:8080/api/v1/health

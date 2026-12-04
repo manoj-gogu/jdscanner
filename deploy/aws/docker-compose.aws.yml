@@ -1,0 +1,15 @@
+# Overrides for the EC2 deployment
+services:
+  postgres:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+  redis:
+    restart: unless-stopped
+  keyword-engine:
+    restart: unless-stopped
+    ports: !reset []
+  api:
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}

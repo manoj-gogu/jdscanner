@@ -43,6 +43,10 @@ PostgreSQL  Redis
 | Full match score | < 8ms | 500 concurrent |
 | Cached result (Redis) | < 1ms | — |
 
+## Deploy to AWS
+
+CloudFormation template and steps for a single EC2 instance: [deploy/aws/README.md](deploy/aws/README.md)
+
 ## Quick Start
 
 ```bash
