@@ -2,8 +2,6 @@
 
 > Paste your resume and a job description — get an instant match score, matched skills, and the gaps you need to close.
 
-![Demo](assets/demo.gif)
-
 ## Architecture
 
 ```
@@ -13,10 +11,8 @@ Resume + JD
 ┌──────────────────────────┐
 │  Java Spring Boot API     │
 │  :8080                    │
-│  • Idempotent hashing     │
+│  • Request hashing        │
 │  • Score computation      │
-│  • PostgreSQL persistence │
-│  • Redis result cache     │
 └──────┬───────────────────┘
        │ POST /keywords
        ▼
@@ -25,23 +21,21 @@ Resume + JD
 │  :3001                    │
 │  • Frequency-ranked       │
 │    keyword extraction     │
-│  • < 5ms per request      │
 └──────────────────────────┘
-       │
-  ┌────┴────┐
-  │         │
-  ▼         ▼
-PostgreSQL  Redis
-(results)  (cache)
 ```
+
+The score is the share of the job description's top 30 keywords that also appear among the resume's top 30.
+
+PostgreSQL and Redis are provisioned in Docker Compose for result storage and caching, which the API does not use yet.
 
 ## Performance
 
-| Operation | Latency | Scale |
-|---|---|---|
-| Keyword extraction (C++) | < 5ms | 200 concurrent |
-| Full match score | < 8ms | 500 concurrent |
-| Cached result (Redis) | < 1ms | — |
+Local load test with k6, full stack in Docker on an Apple M5 laptop, 30 seconds per level:
+
+| Concurrent users | Requests/sec | Median latency | p95 latency | Failures |
+|---|---|---|---|---|
+| 50 | ~6,100 | 8ms | 13ms | 0% |
+| 500 | ~5,500 | 82ms | 130ms | 0% |
 
 ## Quick Start
 
@@ -75,23 +69,17 @@ curl -X POST http://localhost:8080/api/v1/match \
 
 | Service | Tech | Port | Responsibility |
 |---|---|---|---|
-| `api` | Java 21, Spring Boot | 8080 | Scoring, persistence, caching |
-| `keyword-engine` | Node.js, C++17 | 3001 | Fast keyword extraction |
-| `postgres` | PostgreSQL 16 | 5432 | Result persistence |
-| `redis` | Redis 7 | 6379 | Result caching |
+| `api` | Java 21, Spring Boot | 8080 | Scoring |
+| `keyword-engine` | Node.js, C++17 | 3001 | Keyword extraction |
+| `postgres` | PostgreSQL 16 | 5432 | Planned result storage |
+| `redis` | Redis 7 | 6379 | Planned result cache |
 
 ## CI / CD
 
 GitHub Actions pipeline on every push:
-- Java unit + integration tests (JUnit 5)
-- Node.js + C++ addon build and tests (Jest)
-- Docker Compose integration smoke test
-
-Coverage target: **82%**
-
-## Idempotency
-
-Requests are hashed (`SHA-256(resume + jd)`) before processing. Duplicate submissions return the cached result from Redis instantly — no duplicate DB writes.
+- Java build (Maven)
+- C++ addon build and Jest tests
+- Docker Compose smoke test
 
 ## Tech Stack
 
