@@ -21,4 +21,7 @@ app.post('/keywords', (req, res) => {
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => console.log(`keyword-engine listening on :${PORT}`));
+const server = app.listen(PORT, () => console.log(`keyword-engine listening on :${PORT}`));
+// Outlive the API's idle connections so a pooled connection is not closed mid-request.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;

@@ -49,6 +49,10 @@ jobs:
           curl -sf -X POST http://localhost:8080/api/v1/match \
             -H "Content-Type: application/json" \
             -d '{"resume":"python java spring boot","jd":"python java react docker"}' | grep score
+      - name: Check result was stored and cached
+        run: |
+          test "$(docker compose exec -T postgres psql -U jdscanner -d jdscanner -tAc 'select count(*) from match_results')" = "1"
+          docker compose exec -T redis redis-cli --scan --pattern 'match:*' | grep match:
       - name: Tear down
         if: always()
         run: docker compose down -v

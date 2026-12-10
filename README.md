@@ -8,12 +8,12 @@
 Resume + JD
      │
      ▼
-┌──────────────────────────┐
-│  Java Spring Boot API     │
-│  :8080                    │
-│  • Request hashing        │
-│  • Score computation      │
-└──────┬───────────────────┘
+┌──────────────────────────┐        ┌────────────┐
+│  Java Spring Boot API     │◄──────►│  Redis      │  result cache, 24h TTL
+│  :8080                    │        └────────────┘
+│  • Request hashing        │        ┌────────────┐
+│  • Score computation      │───────►│ PostgreSQL  │  one row per unique request
+└──────┬───────────────────┘        └────────────┘
        │ POST /keywords
        ▼
 ┌──────────────────────────┐
@@ -26,16 +26,18 @@ Resume + JD
 
 The score is the share of the job description's top 30 keywords that also appear among the resume's top 30.
 
-PostgreSQL and Redis are provisioned in Docker Compose for result storage and caching, which the API does not use yet.
+Requests are hashed with SHA-256. A repeat request is served from Redis without rescoring. If Redis or PostgreSQL is unavailable, the API logs a warning and still returns a score.
 
 ## Performance
 
-Local load test with k6, full stack in Docker on an Apple M5 laptop, 30 seconds per level:
+Local load test with k6, full stack in Docker on an Apple M5 laptop, 30 seconds per run:
 
-| Concurrent users | Requests/sec | Median latency | p95 latency | Failures |
+| Request type | Concurrent users | Requests/sec | p95 latency | Failures |
 |---|---|---|---|---|
-| 50 | ~6,100 | 8ms | 13ms | 0% |
-| 500 | ~5,500 | 82ms | 130ms | 0% |
+| New | 50 | 4,000 to 7,000 | 23ms | 0% |
+| New | 500 | 3,500 to 6,700 | 190 to 220ms | 0% |
+| Cached | 50 | ~45,000 | 2ms | 0% |
+| Cached | 500 | ~49,000 | 19ms | 0% |
 
 ## Quick Start
 
@@ -69,17 +71,17 @@ curl -X POST http://localhost:8080/api/v1/match \
 
 | Service | Tech | Port | Responsibility |
 |---|---|---|---|
-| `api` | Java 21, Spring Boot | 8080 | Scoring |
+| `api` | Java 21, Spring Boot | 8080 | Scoring, caching, persistence |
 | `keyword-engine` | Node.js, C++17 | 3001 | Keyword extraction |
-| `postgres` | PostgreSQL 16 | 5432 | Planned result storage |
-| `redis` | Redis 7 | 6379 | Planned result cache |
+| `postgres` | PostgreSQL 16 | 5432 | Result storage |
+| `redis` | Redis 7 | 6379 | Result cache |
 
 ## CI / CD
 
 GitHub Actions pipeline on every push:
-- Java build (Maven)
+- Java build and unit tests (Maven, JUnit 5)
 - C++ addon build and Jest tests
-- Docker Compose smoke test
+- Docker Compose smoke test, including storage and cache checks
 
 ## Tech Stack
 
